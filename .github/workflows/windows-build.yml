@@ -1,0 +1,100 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: exelauncher-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test-and-build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Prepare source tree
+        id: source
+        shell: pwsh
+        run: |
+          if (Test-Path "EXELauncher-Source.zip") {
+            Expand-Archive -Path "EXELauncher-Source.zip" -DestinationPath "." -Force
+            Remove-Item "EXELauncher-Source.zip" -Force
+            "ready=true" >> $env:GITHUB_OUTPUT
+            "publish=true" >> $env:GITHUB_OUTPUT
+          } elseif (Test-Path "launcher.py") {
+            "ready=true" >> $env:GITHUB_OUTPUT
+            "publish=false" >> $env:GITHUB_OUTPUT
+          } else {
+            Write-Host "No source archive or unpacked launcher.py yet; waiting for source upload."
+            "ready=false" >> $env:GITHUB_OUTPUT
+            "publish=false" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Publish unpacked source tree
+        if: steps.source.outputs.publish == 'true'
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git commit -m "Add EXELauncher source tree [skip ci]"
+            git push
+          }
+
+      - name: Set up Python
+        if: steps.source.outputs.ready == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        if: steps.source.outputs.ready == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pytest
+
+      - name: Compile Python modules
+        if: steps.source.outputs.ready == 'true'
+        run: python -m compileall -q launcher.py exelauncher
+
+      - name: Run unit tests
+        if: steps.source.outputs.ready == 'true'
+        run: python -m pytest -q
+
+      - name: Build Windows application
+        if: steps.source.outputs.ready == 'true'
+        run: >-
+          python -m PyInstaller --noconfirm --clean --windowed --onedir
+          --name EXELauncher --icon assets/EXELauncher.ico
+          --add-data "assets;assets"
+          --collect-all minecraft_launcher_lib
+          --collect-all keyring
+          launcher.py
+
+      - name: Package portable application
+        if: steps.source.outputs.ready == 'true'
+        shell: pwsh
+        run: Compress-Archive -Path dist/EXELauncher -DestinationPath EXELauncher-Windows-x64.zip -CompressionLevel Optimal
+
+      - name: Upload Windows build
+        if: steps.source.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: EXELauncher-Windows-x64
+          path: EXELauncher-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 30
