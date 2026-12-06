@@ -26,6 +26,14 @@ jobs:
         id: source
         shell: pwsh
         run: |
+          if (Test-Path "bundle_parts") {
+            $parts = Get-ChildItem "bundle_parts" -Filter "*.b64" | Sort-Object Name
+            $encoded = ($parts | ForEach-Object { (Get-Content -Raw $_.FullName).Trim() }) -join ""
+            $bytes = [Convert]::FromBase64String($encoded)
+            [System.IO.File]::WriteAllBytes("EXELauncher-Source.zip", $bytes)
+            Remove-Item "bundle_parts" -Recurse -Force
+          }
+
           if (Test-Path "EXELauncher-Source.zip") {
             Expand-Archive -Path "EXELauncher-Source.zip" -DestinationPath "." -Force
             Remove-Item "EXELauncher-Source.zip" -Force
